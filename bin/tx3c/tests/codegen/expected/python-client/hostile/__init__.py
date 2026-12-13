@@ -24,7 +24,7 @@ TARGET_TII_VERSION = "v1beta0"
 
 # JSON Schema of the protocol environment, embedded verbatim from the TII.
 ENVIRONMENT_SCHEMA: dict[str, Any] = json.loads(
-    """{"properties":{"note":{"description":"\"####); panic!(\"injected\"); (r####\" ` + panic(\"injected\") + ` \\ \"# \n ‮ ﻿","type":"string"}},"required":["note"],"type":"object"}"""
+    "{\"properties\":{\"note\":{\"description\":\"\\\"####); panic!(\\\"injected\\\"); (r####\\\" ` + panic(\\\"injected\\\") + ` \\\\ \\\"# \\n ‮ ﻿\",\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"}"
 )
 
 # Named types for the protocol's custom (record / variant) types and the
@@ -49,8 +49,8 @@ TRANSFER_TIR = TirEnvelope(
 
 
 _LOCAL_PROFILE = SdkProfile(
-    environment=json.loads("""{"note":"\"####); panic!(\"injected\"); (r####\" ` + panic(\"injected\") + ` \\ \"# \n ‮ ﻿"}"""),
-    parties=json.loads("""{}"""),
+    environment=json.loads("{\"note\":\"\\\"####); panic!(\\\"injected\\\"); (r####\\\" ` + panic(\\\"injected\\\") + ` \\\\ \\\"# \\n ‮ ﻿\"}"),
+    parties=json.loads("{}"),
 )
 
 

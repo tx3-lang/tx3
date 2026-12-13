@@ -25,7 +25,7 @@ TARGET_TII_VERSION = "{{tii.tii.version}}"
 {{#if tii.environment}}
 # JSON Schema of the protocol environment, embedded verbatim from the TII.
 ENVIRONMENT_SCHEMA: dict[str, Any] = json.loads(
-    """{{{json tii.environment}}}"""
+    {{{stringLiteral (json tii.environment) "python"}}}
 )
 
 {{/if}}
@@ -44,8 +44,8 @@ ENVIRONMENT_SCHEMA: dict[str, Any] = json.loads(
 {{#if tii.profiles}}
 {{#each tii.profiles}}
 _{{constantCase @key}}_PROFILE = SdkProfile(
-    environment=json.loads("""{{{json this.environment}}}"""),
-    parties=json.loads("""{{{json this.parties}}}"""),
+    environment=json.loads({{{stringLiteral (json this.environment) "python"}}}),
+    parties=json.loads({{{stringLiteral (json this.parties) "python"}}}),
 )
 {{/each}}
 

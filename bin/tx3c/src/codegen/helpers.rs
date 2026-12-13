@@ -726,6 +726,20 @@ mod tests {
     }
 
     #[test]
+    fn python_string_literals_escape_embedded_json() {
+        // The Python client wraps interface JSON in one of these, so the
+        // escapes JSON emits must survive Python's own escape processing.
+        assert_eq!(
+            render(
+                "{{{stringLiteral (json value) \"python\"}}}",
+                json!({ "value": { "note": "a\n\t\"\"\"\\" } }),
+            )
+            .unwrap(),
+            r#""{\"note\":\"a\\n\\t\\\"\\\"\\\"\\\\\"}""#
+        );
+    }
+
+    #[test]
     fn long_java_string_literals_are_joined_at_runtime() {
         let text = "a".repeat(65535 * 2 + 1);
         let literal = render("{{{stringLiteral text \"java\"}}}", json!({ "text": text })).unwrap();
@@ -1140,12 +1154,13 @@ mod tests {
             "{{identifier name \"rust\" \"constant\"}} ",
             "{{identifier name \"typescript\" \"field\"}} ",
             "{{identifier name \"typescript\" \"param\"}} ",
+            "{{identifier name \"typescript\" \"method\"}} ",
             "{{identifier name \"java\" \"method\"}} ",
             "{{identifier name \"swift\" \"case\"}}",
         );
         assert_eq!(
             render(template, json!({ "name": "place_order" })).unwrap(),
-            "PlaceOrder place_order PLACE_ORDER place_order placeOrder placeOrder placeOrder"
+            "PlaceOrder place_order PLACE_ORDER place_order place_order placeOrder placeOrder placeOrder"
         );
         assert_eq!(
             render(

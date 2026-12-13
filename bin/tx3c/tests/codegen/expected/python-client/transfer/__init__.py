@@ -24,7 +24,7 @@ TARGET_TII_VERSION = "v1beta0"
 
 # JSON Schema of the protocol environment, embedded verbatim from the TII.
 ENVIRONMENT_SCHEMA: dict[str, Any] = json.loads(
-    """{"properties":{"tax":{"type":"integer"}},"required":["tax"],"type":"object"}"""
+    "{\"properties\":{\"tax\":{\"type\":\"integer\"}},\"required\":[\"tax\"],\"type\":\"object\"}"
 )
 
 # Named types for the protocol's custom (record / variant) types and the
@@ -44,12 +44,12 @@ TRANSFER_TIR = TirEnvelope(
 
 
 _LOCAL_PROFILE = SdkProfile(
-    environment=json.loads("""{}"""),
-    parties=json.loads("""{}"""),
+    environment=json.loads("{}"),
+    parties=json.loads("{}"),
 )
 _PREPROD_PROFILE = SdkProfile(
-    environment=json.loads("""{"tax":5000000}"""),
-    parties=json.loads("""{}"""),
+    environment=json.loads("{\"tax\":5000000}"),
+    parties=json.loads("{}"),
 )
 
 
