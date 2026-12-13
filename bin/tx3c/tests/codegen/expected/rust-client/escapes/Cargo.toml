@@ -2,6 +2,8 @@
 name = "escapes"
 version = "0.0.1"
 edition = "2021"
+# Pick dependency versions the building toolchain supports (cargo 1.84+).
+resolver = "3"
 
 [dependencies]
 # Floor: the first release carrying `Tx3ClientBuilder::with_tx_params` and
