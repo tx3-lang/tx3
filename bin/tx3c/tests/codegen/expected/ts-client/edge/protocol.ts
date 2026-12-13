@@ -79,14 +79,14 @@ export type ClassParams = {
 export type PlaceOrderParams = {
     blob: any;
     external: any;
-    legacyPayer: string;
+    legacy_payer: string;
     legs: Array<Array<any>>;
     line: OrderLine;
     memo: string;
     nested: Array<any>;
     payer: string;
     shape: Shape;
-    shipTo: Address;
+    ship_to: Address;
     weights: Record<string, Array<any>>;
 };
 
