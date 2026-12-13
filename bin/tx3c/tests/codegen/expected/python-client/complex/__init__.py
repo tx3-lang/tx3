@@ -24,7 +24,7 @@ TARGET_TII_VERSION = "v1beta0"
 
 # JSON Schema of the protocol environment, embedded verbatim from the TII.
 ENVIRONMENT_SCHEMA: dict[str, Any] = json.loads(
-    """{"properties":{"fee":{"type":"integer"}},"required":["fee"],"type":"object"}"""
+    "{\"properties\":{\"fee\":{\"type\":\"integer\"}},\"required\":[\"fee\"],\"type\":\"object\"}"
 )
 
 # Named types for the protocol's custom (record / variant) types and the
@@ -62,8 +62,8 @@ COMPLEX_TIR = TirEnvelope(
 
 
 _LOCAL_PROFILE = SdkProfile(
-    environment=json.loads("""{}"""),
-    parties=json.loads("""{}"""),
+    environment=json.loads("{}"),
+    parties=json.loads("{}"),
 )
 
 
