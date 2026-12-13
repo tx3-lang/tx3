@@ -22,7 +22,14 @@ trap 'rm -rf "$work"' EXIT
 
 # Only fixtures that model real protocols. `edge.tii` deliberately collides
 # names with SDK types and is covered by the golden tests instead.
-for fixture in transfer complex; do
+fixtures_for_template="transfer complex"
+# `escapes.tii` carries interface values with quotes, backslashes and control
+# characters; the Python check asserts the client embeds them verbatim.
+if [ "$template" = python-client ]; then
+  fixtures_for_template="$fixtures_for_template escapes"
+fi
+
+for fixture in $fixtures_for_template; do
   gen="$work/$fixture"
   "$tx3c" codegen --tii "$fixtures/$fixture.tii" --template "$template" --output "$gen"
   echo "--- $template/$fixture"
@@ -50,13 +57,23 @@ for fixture in transfer complex; do
     python-client)
       python3 -m venv "$gen/.venv"
       "$gen/.venv/bin/pip" install --quiet -r "$gen/requirements.txt"
-      "$gen/.venv/bin/python" - "$gen/__init__.py" <<'PY'
-import importlib.util, sys
+      "$gen/.venv/bin/python" - "$gen/__init__.py" "$fixtures/$fixture.tii" <<'PY'
+import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("tx3_generated_protocol", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 assert module.TARGET_TII_VERSION == "v1beta0", module.TARGET_TII_VERSION
+
+# The embedded interface values must equal the TII's.
+with open(sys.argv[2], encoding="utf-8") as source:
+    tii = json.load(source)
+if "environment" in tii:
+    assert module.ENVIRONMENT_SCHEMA == tii["environment"]
+for name, profile in tii.get("profiles", {}).items():
+    embedded = getattr(module, f"_{name.upper()}_PROFILE")
+    assert embedded.environment == profile["environment"], name
+    assert embedded.parties == profile["parties"], name
 PY
       ;;
     go-client)
