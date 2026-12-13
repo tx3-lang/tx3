@@ -51,12 +51,13 @@ impl Backend for TypeScript {
         tuple_as_fallback_list(self, shape)
     }
 
-    /// Record fields keep their wire names because records are sent as-is.
+    /// Record fields and params keep their wire names because both are sent
+    /// as-is: the TRP matches params by their TII schema keys.
     fn naming(&self, role: Role) -> Option<Case> {
         match role {
             Role::Type => Some(Case::Pascal),
-            Role::Field => None,
-            Role::Param | Role::Method => Some(Case::Camel),
+            Role::Field | Role::Param => None,
+            Role::Method => Some(Case::Camel),
             Role::Constant => Some(Case::UpperSnake),
             Role::Case => Some(Case::Pascal),
         }

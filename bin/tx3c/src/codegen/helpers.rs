@@ -1104,12 +1104,13 @@ mod tests {
             "{{identifier name \"rust\" \"constant\"}} ",
             "{{identifier name \"typescript\" \"field\"}} ",
             "{{identifier name \"typescript\" \"param\"}} ",
+            "{{identifier name \"typescript\" \"method\"}} ",
             "{{identifier name \"java\" \"method\"}} ",
             "{{identifier name \"swift\" \"case\"}}",
         );
         assert_eq!(
             render(template, json!({ "name": "place_order" })).unwrap(),
-            "PlaceOrder place_order PLACE_ORDER place_order placeOrder placeOrder placeOrder"
+            "PlaceOrder place_order PLACE_ORDER place_order place_order placeOrder placeOrder placeOrder"
         );
         assert_eq!(
             render(
