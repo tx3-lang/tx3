@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.25.1] - 2026-12-13
+
+### 🐛 Bug Fixes
+
+- *(tx3c)* Resolve rust-client dependencies for the building toolchain (#370)
+- *(tx3c)* Keep invoke-param names as wire keys in the ts-client (#367)
+- *(tx3c)* Embed interface JSON in the Python client as escaped string literals (#368)
+- *(tx3c)* Embed interface values in Rust and Go clients as escaped literals (#369)
+
+### ⚙️ Miscellaneous Tasks
+
+- *(codegen)* Compile java and swift clients against published SDKs (#366)
+
 ## [0.25.0] - 2026-09-27
 
 ### 🚀 Features
