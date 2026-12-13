@@ -689,6 +689,42 @@ mod tests {
         );
     }
 
+    /// Text that closes a Rust `r####"…"####` string, a Go raw string and a
+    /// lone `"#` delimiter, with characters compilers reject unescaped.
+    const HOSTILE: &str = "\"####); panic!(\"x\"); r####\" ` + panic(\"x\") + ` \\ \"# \n\r\t \0 \u{1} \u{202e} \u{feff} é";
+
+    #[test]
+    fn rust_string_literals_parse_back_to_the_text() {
+        for text in [
+            HOSTILE,
+            "",
+            "plain",
+            "{\"$ref\":\"#/components/schemas/A\"}",
+        ] {
+            let literal =
+                render("{{{stringLiteral text \"rust\"}}}", json!({ "text": text })).unwrap();
+            let parsed: syn::LitStr =
+                syn::parse_str(&literal).unwrap_or_else(|error| panic!("{literal}: {error}"));
+            assert_eq!(parsed.value(), text, "{literal}");
+        }
+        assert_eq!(
+            render(
+                "{{{stringLiteral text \"rust\"}}}",
+                json!({ "text": "\u{202e}\u{1}" })
+            )
+            .unwrap(),
+            "\"\\u{202e}\\u{1}\""
+        );
+    }
+
+    #[test]
+    fn go_string_literals_escape_what_go_cannot_hold() {
+        assert_eq!(
+            render("{{{stringLiteral text \"go\"}}}", json!({ "text": HOSTILE })).unwrap(),
+            "\"\\\"####); panic!(\\\"x\\\"); r####\\\" ` + panic(\\\"x\\\") + ` \\\\ \\\"# \\n\\r\\t \\u0000 \\u0001 \\u202e \\ufeff é\""
+        );
+    }
+
     #[test]
     fn long_java_string_literals_are_joined_at_runtime() {
         let text = "a".repeat(65535 * 2 + 1);

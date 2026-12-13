@@ -1,6 +1,6 @@
 use convert_case::Case;
 
-use super::{tuple_as_fallback_list, Backend, FieldOrder, Placement};
+use super::{quoted, tuple_as_fallback_list, Backend, FieldOrder, Placement};
 use crate::codegen::{
     names::Role,
     plan::{DeclKind, Declaration},
@@ -60,6 +60,12 @@ impl Backend for Rust {
             Role::Constant => Case::UpperSnake,
             Role::Case => Case::Pascal,
         })
+    }
+
+    /// A plain `"…"` literal: a raw string closes at the first `"#…` run in
+    /// the text, which an interface value may hold.
+    fn string_literal(&self, text: &str) -> String {
+        quoted(text, |character| format!("\\u{{{:x}}}", character as u32))
     }
 
     fn placement(&self) -> Placement {

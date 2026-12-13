@@ -175,3 +175,30 @@ pub(super) fn tuple_as_fallback_list(backend: &(impl Backend + ?Sized), shape: &
         _ => backend.fallback().to_string(),
     }
 }
+
+/// Spells `text` as a double-quoted literal for a language with C-style
+/// escapes. Quotes, backslashes and line breaks get their short escapes;
+/// control, bidirectional-override and byte-order-mark characters, which a
+/// compiler may reject or a reader misread, get `unicode`'s spelling.
+pub(super) fn quoted(text: &str, unicode: impl Fn(char) -> String) -> String {
+    let mut literal = String::with_capacity(text.len() + 2);
+    literal.push('"');
+    for character in text.chars() {
+        match character {
+            '\\' => literal.push_str("\\\\"),
+            '"' => literal.push_str("\\\""),
+            '\n' => literal.push_str("\\n"),
+            '\r' => literal.push_str("\\r"),
+            '\t' => literal.push_str("\\t"),
+            '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}' => literal.push_str(&unicode(character)),
+            character if character.is_control() => literal.push_str(&unicode(character)),
+            character => literal.push(character),
+        }
+    }
+    literal.push('"');
+    literal
+}

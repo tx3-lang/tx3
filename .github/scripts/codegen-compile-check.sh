@@ -15,21 +15,35 @@ set -euo pipefail
 template="$1"
 tx3c="${2:-tx3c}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-fixtures="$repo_root/bin/tx3c/tests/codegen/fixtures"
+fixtures_dir="$repo_root/bin/tx3c/tests/codegen/fixtures"
 template_dir="$repo_root/bin/tx3c/templates/$template"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# Only fixtures that model real protocols. `edge.tii` deliberately collides
-# names with SDK types and is covered by the golden tests instead.
-for fixture in transfer complex; do
+# Fixtures that model real protocols. `edge.tii` deliberately collides names
+# with SDK types and is covered by the golden tests instead. `hostile.tii`
+# holds values that close raw-string literals; a template joins it here once
+# it embeds them as escaped data, with a smoke check under
+# `<template>-smoke/hostile/` that reads them back.
+fixtures="transfer complex"
+case "$template" in
+  rust-client | go-client) fixtures="$fixtures hostile" ;;
+esac
+
+for fixture in $fixtures; do
   gen="$work/$fixture"
-  "$tx3c" codegen --tii "$fixtures/$fixture.tii" --template "$template" --output "$gen"
+  "$tx3c" codegen --tii "$fixtures_dir/$fixture.tii" --template "$template" --output "$gen"
   echo "--- $template/$fixture"
 
   case "$template" in
     rust-client)
       cargo check --quiet --manifest-path "$gen/Cargo.toml"
+      smoke="$repo_root/.github/scripts/rust-client-smoke/$fixture/smoke.rs"
+      if [ -f "$smoke" ]; then
+        cp "$smoke" "$gen/smoke.rs"
+        printf '\n#[cfg(test)]\nmod smoke;\n' >>"$gen/lib.rs"
+        TX3_FIXTURE="$fixtures_dir/$fixture.tii" cargo test --quiet --manifest-path "$gen/Cargo.toml"
+      fi
       ;;
     ts-client)
       # The TypeScript client emits package.json only in standalone mode, so read
@@ -61,6 +75,11 @@ PY
       ;;
     go-client)
       (cd "$gen" && go mod tidy && go build ./...)
+      smoke="$repo_root/.github/scripts/go-client-smoke/$fixture/smoke_test.go"
+      if [ -f "$smoke" ]; then
+        cp "$smoke" "$gen/"
+        (cd "$gen" && TX3_FIXTURE="$fixtures_dir/$fixture.tii" go test ./...)
+      fi
       ;;
     java-client)
       # Compile the generated Maven project, then run a smoke consumer inside

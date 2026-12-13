@@ -1,6 +1,6 @@
 use convert_case::Case;
 
-use super::{tuple_as_fallback_list, Backend, FieldOrder, Placement};
+use super::{quoted, tuple_as_fallback_list, Backend, FieldOrder, Placement};
 use crate::codegen::{
     names::Role,
     plan::{DeclKind, Declaration},
@@ -56,6 +56,13 @@ impl Backend for Go {
             Role::Type | Role::Field | Role::Param | Role::Case | Role::Method => Case::Pascal,
             Role::Constant => Case::UpperSnake,
         })
+    }
+
+    /// An interpreted `"…"` literal: a raw string closes at the first
+    /// backtick in the text, which an interface value may hold. The escaped
+    /// characters are all in the Basic Multilingual Plane, so `\uXXXX` holds them.
+    fn string_literal(&self, text: &str) -> String {
+        quoted(text, |character| format!("\\u{:04x}", character as u32))
     }
 
     fn placement(&self) -> Placement {
