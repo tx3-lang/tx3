@@ -20,7 +20,7 @@ const (
 
 // EnvironmentSchema is the JSON Schema of the protocol environment, embedded
 // verbatim from the TII.
-const EnvironmentSchema = `{"properties":{"note":{"description":"line one\nline two\ttabbed \"quoted\" back\\slash \"\"\"triple\"\"\" café   \u0001 trailing\\","type":"string"},"tax":{"type":"integer"}},"required":["tax"],"type":"object"}`
+const EnvironmentSchema = "{\"properties\":{\"note\":{\"description\":\"line one\\nline two\\ttabbed \\\"quoted\\\" back\\\\slash \\\"\\\"\\\"triple\\\"\\\"\\\" café   \\u0001 trailing\\\\\",\"type\":\"string\"},\"tax\":{\"type\":\"integer\"}},\"required\":[\"tax\"],\"type\":\"object\"}"
 
 // Profile is the typed selector for an embedded profile.
 type Profile string
@@ -31,7 +31,7 @@ const (
 
 var _PREPROD_PROFILE = func() facade.Profile {
 	var p facade.Profile
-	if err := json.Unmarshal([]byte(`{"environment":{"note":"a\nb\tc \"d\" e\\f \"\"\"g\"\"\" \\n \\","tax":5000000},"parties":{"sender":"addr_test\"\"\"\n\\"}}`), &p); err != nil {
+	if err := json.Unmarshal([]byte("{\"environment\":{\"note\":\"a\\nb\\tc \\\"d\\\" e\\\\f \\\"\\\"\\\"g\\\"\\\"\\\" \\\\n \\\\\",\"tax\":5000000},\"parties\":{\"sender\":\"addr_test\\\"\\\"\\\"\\n\\\\\"}}"), &p); err != nil {
 		panic("codegen: invalid embedded preprod profile: " + err.Error())
 	}
 	return p

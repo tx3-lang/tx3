@@ -20,7 +20,7 @@ const (
 
 // EnvironmentSchema is the JSON Schema of the protocol environment, embedded
 // verbatim from the TII.
-const EnvironmentSchema = `{"properties":{"fee":{"type":"integer"}},"required":["fee"],"type":"object"}`
+const EnvironmentSchema = "{\"properties\":{\"fee\":{\"type\":\"integer\"}},\"required\":[\"fee\"],\"type\":\"object\"}"
 
 // Profile is the typed selector for an embedded profile.
 type Profile string
@@ -31,7 +31,7 @@ const (
 
 var _LOCAL_PROFILE = func() facade.Profile {
 	var p facade.Profile
-	if err := json.Unmarshal([]byte(`{"environment":{},"parties":{}}`), &p); err != nil {
+	if err := json.Unmarshal([]byte("{\"environment\":{},\"parties\":{}}"), &p); err != nil {
 		panic("codegen: invalid embedded local profile: " + err.Error())
 	}
 	return p

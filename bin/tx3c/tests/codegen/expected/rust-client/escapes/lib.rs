@@ -20,12 +20,7 @@ pub const PROTOCOL_VERSION: &str = "0.0.1";
 pub const TARGET_TII_VERSION: &str = "v1beta0";
 
 /// JSON Schema of the protocol environment, embedded verbatim from the TII.
-//
-// Delimited `r####"…"####`, not `r#"…"#`: an embedded schema contains local
-// refs of the form `"$ref":"#/components/schemas/<Name>"`, and that `"#`
-// closes a single-hash raw string early. Four hashes because no JSON schema
-// plausibly contains `"####`.
-pub const ENVIRONMENT_SCHEMA: &str = r####"{"properties":{"note":{"description":"line one\nline two\ttabbed \"quoted\" back\\slash \"\"\"triple\"\"\" café   \u0001 trailing\\","type":"string"},"tax":{"type":"integer"}},"required":["tax"],"type":"object"}"####;
+pub const ENVIRONMENT_SCHEMA: &str = "{\"properties\":{\"note\":{\"description\":\"line one\\nline two\\ttabbed \\\"quoted\\\" back\\\\slash \\\"\\\"\\\"triple\\\"\\\"\\\" café   \\u0001 trailing\\\\\",\"type\":\"string\"},\"tax\":{\"type\":\"integer\"}},\"required\":[\"tax\"],\"type\":\"object\"}";
 
 /// Profiles declared by the protocol. Required argument to [`Client::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +37,7 @@ impl Profile {
 }
 
 static PREPROD_PROFILE: LazyLock<SdkProfile> = LazyLock::new(|| {
-    serde_json::from_str(r####"{"environment":{"note":"a\nb\tc \"d\" e\\f \"\"\"g\"\"\" \\n \\","tax":5000000},"parties":{"sender":"addr_test\"\"\"\n\\"}}"####)
+    serde_json::from_str("{\"environment\":{\"note\":\"a\\nb\\tc \\\"d\\\" e\\\\f \\\"\\\"\\\"g\\\"\\\"\\\" \\\\n \\\\\",\"tax\":5000000},\"parties\":{\"sender\":\"addr_test\\\"\\\"\\\"\\n\\\\\"}}")
         .expect("codegen invariant: embedded profile parses")
 });
 
@@ -62,7 +57,7 @@ static COMPONENT_SCHEMAS: LazyLock<HashMap<String, serde_json::Value>> = LazyLoc
 /// Embedded params JSON schema for the `transfer` transaction. Drives
 /// type-directed argument encoding into the TRP wire form at resolve time.
 static TRANSFER_PARAMS_SCHEMA: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::from_str(r####"{"properties":{"quantity":{"type":"integer"}},"required":["quantity"],"type":"object"}"####)
+    serde_json::from_str("{\"properties\":{\"quantity\":{\"type\":\"integer\"}},\"required\":[\"quantity\"],\"type\":\"object\"}")
         .expect("codegen invariant: embedded params schema parses")
 });
 

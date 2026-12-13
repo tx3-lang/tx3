@@ -3061,6 +3061,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "syn",
  "tx3-cardano",
  "tx3-lang",
  "tx3-tir",

@@ -21,7 +21,7 @@ const (
 {{#if tii.environment}}
 // EnvironmentSchema is the JSON Schema of the protocol environment, embedded
 // verbatim from the TII.
-const EnvironmentSchema = `{{{json tii.environment}}}`
+const EnvironmentSchema = {{{stringLiteral (json tii.environment) "go"}}}
 
 {{/if}}
 {{#if tii.profiles}}
@@ -37,7 +37,7 @@ const (
 {{#each tii.profiles}}
 var _{{constantCase @key}}_PROFILE = func() facade.Profile {
 	var p facade.Profile
-	if err := json.Unmarshal([]byte(`{{{json this}}}`), &p); err != nil {
+	if err := json.Unmarshal([]byte({{{stringLiteral (json this) "go"}}}), &p); err != nil {
 		panic("codegen: invalid embedded {{@key}} profile: " + err.Error())
 	}
 	return p

@@ -20,12 +20,7 @@ pub const PROTOCOL_VERSION: &str = "0.0.1";
 pub const TARGET_TII_VERSION: &str = "v1beta0";
 
 /// JSON Schema of the protocol environment, embedded verbatim from the TII.
-//
-// Delimited `r####"…"####`, not `r#"…"#`: an embedded schema contains local
-// refs of the form `"$ref":"#/components/schemas/<Name>"`, and that `"#`
-// closes a single-hash raw string early. Four hashes because no JSON schema
-// plausibly contains `"####`.
-pub const ENVIRONMENT_SCHEMA: &str = r####"{"properties":{"fee":{"type":"integer"}},"required":["fee"],"type":"object"}"####;
+pub const ENVIRONMENT_SCHEMA: &str = "{\"properties\":{\"fee\":{\"type\":\"integer\"}},\"required\":[\"fee\"],\"type\":\"object\"}";
 
 /// Profiles declared by the protocol. Required argument to [`Client::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +37,7 @@ impl Profile {
 }
 
 static LOCAL_PROFILE: LazyLock<SdkProfile> = LazyLock::new(|| {
-    serde_json::from_str(r####"{"environment":{},"parties":{}}"####)
+    serde_json::from_str("{\"environment\":{},\"parties\":{}}")
         .expect("codegen invariant: embedded profile parses")
 });
 
@@ -56,14 +51,14 @@ pub static COMPLEX_TIR: LazyLock<TirEnvelope> = LazyLock::new(|| TirEnvelope {
 /// The protocol's `components.schemas` table, embedded verbatim from the TII.
 /// Resolves `#/components/schemas/<Name>` refs inside params schemas.
 static COMPONENT_SCHEMAS: LazyLock<HashMap<String, serde_json::Value>> = LazyLock::new(|| {
-    serde_json::from_str(r####"{"AssetClass":{"properties":{"name":{"$ref":"https://tx3.land/specs/v1beta0/tii#/$defs/Bytes"},"policy":{"$ref":"https://tx3.land/specs/v1beta0/tii#/$defs/Bytes"}},"required":["policy","name"],"type":"object"},"Side":{"oneOf":[{"additionalProperties":false,"properties":{"Buy":{"properties":{},"required":[],"type":"object"}},"required":["Buy"],"type":"object"},{"additionalProperties":false,"properties":{"Sell":{"properties":{"price":{"type":"integer"}},"required":["price"],"type":"object"}},"required":["Sell"],"type":"object"}]}}"####)
+    serde_json::from_str("{\"AssetClass\":{\"properties\":{\"name\":{\"$ref\":\"https://tx3.land/specs/v1beta0/tii#/$defs/Bytes\"},\"policy\":{\"$ref\":\"https://tx3.land/specs/v1beta0/tii#/$defs/Bytes\"}},\"required\":[\"policy\",\"name\"],\"type\":\"object\"},\"Side\":{\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"Buy\":{\"properties\":{},\"required\":[],\"type\":\"object\"}},\"required\":[\"Buy\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"Sell\":{\"properties\":{\"price\":{\"type\":\"integer\"}},\"required\":[\"price\"],\"type\":\"object\"}},\"required\":[\"Sell\"],\"type\":\"object\"}]}}")
         .expect("codegen invariant: embedded component schemas parse")
 });
 
 /// Embedded params JSON schema for the `complex` transaction. Drives
 /// type-directed argument encoding into the TRP wire form at resolve time.
 static COMPLEX_PARAMS_SCHEMA: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::from_str(r####"{"properties":{"amounts":{"items":{"type":"integer"},"type":"array"},"asset":{"$ref":"#/components/schemas/AssetClass"},"bag":{"$ref":"https://tx3.land/specs/v1beta0/tii#/$defs/AnyAsset"},"flag":{"type":"boolean"},"labels":{"additionalProperties":{"type":"integer"},"type":"object"},"nothing":{"type":"null"},"pair":{"items":false,"maxItems":2,"minItems":2,"prefixItems":[{"type":"integer"},{"$ref":"https://tx3.land/specs/v1beta0/tii#/$defs/Bytes"}],"type":"array"},"quantity":{"type":"integer"},"recipient":{"$ref":"https://tx3.land/specs/v1beta0/tii#/$defs/Address"},"side":{"$ref":"#/components/schemas/Side"},"source":{"$ref":"https://tx3.land/specs/v1beta0/tii#/$defs/UtxoRef"}},"required":["quantity","flag","nothing","recipient","source","bag","amounts","pair","labels","asset","side"],"type":"object"}"####)
+    serde_json::from_str("{\"properties\":{\"amounts\":{\"items\":{\"type\":\"integer\"},\"type\":\"array\"},\"asset\":{\"$ref\":\"#/components/schemas/AssetClass\"},\"bag\":{\"$ref\":\"https://tx3.land/specs/v1beta0/tii#/$defs/AnyAsset\"},\"flag\":{\"type\":\"boolean\"},\"labels\":{\"additionalProperties\":{\"type\":\"integer\"},\"type\":\"object\"},\"nothing\":{\"type\":\"null\"},\"pair\":{\"items\":false,\"maxItems\":2,\"minItems\":2,\"prefixItems\":[{\"type\":\"integer\"},{\"$ref\":\"https://tx3.land/specs/v1beta0/tii#/$defs/Bytes\"}],\"type\":\"array\"},\"quantity\":{\"type\":\"integer\"},\"recipient\":{\"$ref\":\"https://tx3.land/specs/v1beta0/tii#/$defs/Address\"},\"side\":{\"$ref\":\"#/components/schemas/Side\"},\"source\":{\"$ref\":\"https://tx3.land/specs/v1beta0/tii#/$defs/UtxoRef\"}},\"required\":[\"quantity\",\"flag\",\"nothing\",\"recipient\",\"source\",\"bag\",\"amounts\",\"pair\",\"labels\",\"asset\",\"side\"],\"type\":\"object\"}")
         .expect("codegen invariant: embedded params schema parses")
 });
 
