@@ -2,11 +2,15 @@
 //! (narrow → approximate → assign).
 
 use chainfuzz::utxos::UtxoBuilder;
+use serde::{Deserialize, Serialize};
+use tx3_tir::compile::{CompiledTx, Compiler, Error as CompileError};
 use tx3_tir::encoding::AnyTir;
 use tx3_tir::model::{assets::CanonicalAssets, core::UtxoSet, v1beta0 as tir};
+use tx3_tir::reduce::ArgMap;
 
 use crate::{
-    inputs::canonical::CanonicalQuery, job::ResolveJob, test_utils as mock, Error, UtxoStore,
+    inputs::canonical::CanonicalQuery, job::ResolveJob, resolve_tx, resolve_tx_with_options,
+    test_utils as mock, Error, ResolveOptions, UtxoStore,
 };
 
 fn new_input_query(
@@ -455,21 +459,17 @@ async fn test_cross_query_pool_doesnt_leak_wrong_address() {
 
 /// A TIR whose only input query is a collateral block declaring
 /// `min_amount: fees` — the shape every real `.tx3` collateral block lowers to.
-fn collateral_only_tir(address: &mock::KnownAddress, declared_min: i128) -> AnyTir {
+fn collateral_only_tir(address: &mock::KnownAddress, fees: tir::Expression) -> AnyTir {
     let query = tir::InputQuery {
         address: tir::Expression::Address(address.to_bytes()),
-        min_amount: tir::Expression::Assets(vec![tir::AssetExpr {
-            policy: tir::Expression::None,
-            asset_name: tir::Expression::None,
-            amount: tir::Expression::Number(declared_min),
-        }]),
+        min_amount: fees.clone(),
         r#ref: tir::Expression::None,
         many: false,
         collateral: true,
     };
 
     AnyTir::V1Beta0(tir::Tx {
-        fees: tir::Expression::Number(declared_min),
+        fees,
         references: vec![],
         inputs: vec![],
         outputs: vec![],
@@ -513,7 +513,13 @@ async fn resolve_collateral(
     job.fees = fees;
     job.collateral_percentage = collateral_percentage;
 
-    let tir = collateral_only_tir(address, fees as i128);
+    let declared_min = tir::Expression::Assets(vec![tir::AssetExpr {
+        policy: tir::Expression::None,
+        asset_name: tir::Expression::None,
+        amount: tir::Expression::Number(fees as i128),
+    }]);
+
+    let tir = collateral_only_tir(address, declared_min);
     job.resolve_inputs(tir, store).await?;
 
     Ok(job.to_input_map().remove("collateral").unwrap_or_default())
@@ -595,5 +601,103 @@ async fn test_collateral_untouched_on_the_zero_fee_pass() {
             .expect("collateral should resolve on the zero-fee pass");
 
         assert_eq!(utxos.len(), 1);
+    }
+}
+
+/// Charges a flat 2 ADA and returns the lovelace of the tx's collateral as the
+/// payload.
+#[derive(Serialize, Deserialize)]
+struct FlatFeeCompiler;
+
+impl Compiler for FlatFeeCompiler {
+    type Expression = tir::Expression;
+    type CompilerOp = tir::CompilerOp;
+
+    fn compile(&mut self, tir: &AnyTir) -> Result<CompiledTx, CompileError> {
+        let AnyTir::V1Beta0(tx) = tir;
+
+        let tir::Expression::UtxoSet(utxos) = &tx.collateral[0].utxos else {
+            panic!("collateral should be resolved, got {:?}", tx.collateral);
+        };
+
+        let lovelace = utxos.total_assets().naked_amount().unwrap();
+
+        Ok(CompiledTx {
+            payload: lovelace.to_be_bytes().to_vec(),
+            hash: vec![],
+            fee: 2_000_000,
+            ex_units: 0,
+        })
+    }
+
+    fn reduce_op(&self, _: Self::CompilerOp) -> Result<Self::Expression, tx3_tir::reduce::Error> {
+        unreachable!("the tx has no compiler ops")
+    }
+}
+
+/// A collateral block declaring `min_amount: fees`, before any fee is known.
+fn unresolved_collateral_tir(address: &mock::KnownAddress) -> AnyTir {
+    let fees = tir::Expression::EvalParam(Box::new(tir::Param::ExpectFees));
+    collateral_only_tir(address, fees)
+}
+
+fn collateral_lovelace(tx: CompiledTx) -> i128 {
+    i128::from_be_bytes(tx.payload.try_into().unwrap())
+}
+
+#[pollster::test]
+async fn test_resolve_tx_sizes_collateral_from_the_compiled_fee() {
+    let mixed = store_with_tight_and_ample_utxos();
+    let tight = store_with_tight_utxos_only();
+
+    for address in mock::KnownAddress::everyone() {
+        let tx = unresolved_collateral_tir(&address);
+        let args = ArgMap::new();
+
+        let resolved = resolve_tx(tx.clone(), &args, &mut FlatFeeCompiler, &mixed, 3)
+            .await
+            .expect("the 4 ADA UTxO covers 150% of the fee");
+        assert_eq!(collateral_lovelace(resolved), 4_000_000);
+
+        let refused = resolve_tx(tx, &args, &mut FlatFeeCompiler, &tight, 3).await;
+        assert!(
+            matches!(refused, Err(Error::InputNotResolved(..))),
+            "2.5 ADA is short of 150% of the fee, got {refused:?}"
+        );
+    }
+}
+
+#[pollster::test]
+async fn test_resolve_tx_with_options_honours_the_collateral_percentage() {
+    let mixed = store_with_tight_and_ample_utxos();
+    let tight = store_with_tight_utxos_only();
+
+    let options = |collateral_percentage| ResolveOptions {
+        collateral_percentage,
+        ..Default::default()
+    };
+
+    for address in mock::KnownAddress::everyone() {
+        let tx = unresolved_collateral_tir(&address);
+        let args = ArgMap::new();
+
+        let resolved = resolve_tx_with_options(
+            tx.clone(),
+            &args,
+            &mut FlatFeeCompiler,
+            &tight,
+            &options(100),
+        )
+        .await
+        .expect("2.5 ADA covers 100% of the fee");
+        assert_eq!(collateral_lovelace(resolved), 2_500_000);
+
+        // 250% of the fee is 5 ADA. The default accepts the 4 ADA UTxO.
+        let refused =
+            resolve_tx_with_options(tx, &args, &mut FlatFeeCompiler, &mixed, &options(250)).await;
+        assert!(
+            matches!(refused, Err(Error::InputNotResolved(..))),
+            "4 ADA is short of 250% of the fee, got {refused:?}"
+        );
     }
 }

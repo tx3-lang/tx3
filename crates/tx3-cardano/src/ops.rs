@@ -34,6 +34,29 @@ fn output_min_lovelace(output: &TransactionOutput<'_>, coins_per_byte: i128) -> 
     (bytes + UTXO_ENTRY_OVERHEAD) * coins_per_byte
 }
 
+/// The lovelace `output` has to be given to meet its minimum. The amount is part
+/// of the size the minimum is computed from, so raising it can raise the minimum.
+fn sufficient_lovelace(output: &TransactionOutput<'_>, coins_per_byte: i128) -> i128 {
+    let mut output = output.clone();
+    let mut lovelace = 0;
+
+    loop {
+        if let TransactionOutput::PostAlonzo(inner) = &mut output {
+            match &mut inner.value {
+                Value::Coin(coin) | Value::Multiasset(coin, _) => *coin = lovelace as u64,
+            }
+        }
+
+        let required = output_min_lovelace(&output, coins_per_byte);
+
+        if required <= lovelace {
+            return lovelace;
+        }
+
+        lovelace = required;
+    }
+}
+
 /// Fail on the first output that holds less lovelace than the ledger requires.
 /// The amounts are the author's, so a short one is reported and never raised.
 pub fn check_min_utxo(
@@ -53,9 +76,10 @@ pub fn check_min_utxo(
         // The compiler casts amounts with `as u64`, which wraps a negative one;
         // casting back recovers its sign.
         let lovelace = coin as i64 as i128;
-        let required = output_min_lovelace(output, coins_per_byte);
 
-        if lovelace < required {
+        if lovelace < output_min_lovelace(output, coins_per_byte) {
+            let required = sufficient_lovelace(output, coins_per_byte);
+
             return Err(CompileError::ConsistencyError(format!(
                 "output #{index} (counting from 0) holds {lovelace} lovelace, below the \
                  network minimum of {required} for an output of its size"
