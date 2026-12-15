@@ -59,3 +59,41 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.91
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-targets --all-features
+
+  codegen:
+    name: codegen compile (${{ matrix.template }})
+    # The Swift client builds with the SDK's own toolchain baseline: Xcode 16.4
+    # on the Apple Silicon macOS 15 runner, like tx3-lang/swift-sdk's CI.
+    runs-on: ${{ matrix.template == 'swift-client' && 'macos-15' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [rust-client, ts-client, python-client, go-client, java-client, swift-client]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.91
+      - uses: Swatinem/rust-cache@v2
+      - if: matrix.template == 'swift-client'
+        run: sudo xcode-select --switch /Applications/Xcode_16.4.app
+      - if: matrix.template == 'ts-client'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: matrix.template == 'python-client'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: matrix.template == 'go-client'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - if: matrix.template == 'java-client'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: cargo build -p tx3c --locked
+      - run: bash .github/scripts/codegen-compile-check.sh ${{ matrix.template }} target/debug/tx3c
