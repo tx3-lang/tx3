@@ -159,6 +159,14 @@ impl ResolveJob {
             .expect("apply_args must be called before eval_pass")
     }
 
+    /// The TIR handed to the compiler on the latest pass.
+    fn latest_compiled_tir(&self) -> Option<&AnyTir> {
+        self.log.iter().rev().find_map(|entry| match &entry.event {
+            ResolveLog::FinalReduced(tir) => Some(tir),
+            _ => None,
+        })
+    }
+
     pub fn set_input_queries(&mut self, queries: Vec<(String, CanonicalQuery)>) {
         self.input_queries = queries
             .into_iter()
@@ -283,6 +291,14 @@ impl ResolveJob {
             }
         }
 
+        if !self.converged {
+            // Compilers validate a tx once they see it twice in a row, which is
+            // what convergence does. Out of rounds, repeat the last pass.
+            if let Some(tir) = self.latest_compiled_tir() {
+                compiler.compile(tir)?;
+            }
+        }
+
         Ok(self.last_eval.clone().unwrap())
     }
 }
@@ -322,4 +338,83 @@ where
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use tx3_tir::compile::Error as CompileError;
+
+    use super::*;
+    use crate::test_utils as mock;
+
+    /// Never converges, since each pass costs one more than the last, and
+    /// rejects a tx it is handed twice in a row.
+    #[derive(Default, Serialize, Deserialize)]
+    struct RestlessCompiler {
+        fee: u64,
+        previous: Option<Vec<u8>>,
+    }
+
+    impl Compiler for RestlessCompiler {
+        type Expression = tir::Expression;
+        type CompilerOp = tir::CompilerOp;
+
+        fn compile(&mut self, tir: &AnyTir) -> Result<CompiledTx, CompileError> {
+            let AnyTir::V1Beta0(tx) = tir;
+            let payload = format!("{:?}", tx.fees).into_bytes();
+
+            if self.previous.as_ref() == Some(&payload) {
+                return Err(CompileError::ConsistencyError("judged".to_string()));
+            }
+
+            self.fee += 1;
+            self.previous = Some(payload.clone());
+
+            Ok(CompiledTx {
+                payload,
+                hash: vec![],
+                fee: self.fee,
+                ex_units: 0,
+            })
+        }
+
+        fn reduce_op(
+            &self,
+            _: Self::CompilerOp,
+        ) -> Result<Self::Expression, tx3_tir::reduce::Error> {
+            unreachable!("the tx has no compiler ops")
+        }
+    }
+
+    #[pollster::test]
+    async fn test_unconverged_tx_is_still_validated() {
+        let tx = AnyTir::V1Beta0(tir::Tx {
+            fees: tir::Expression::EvalParam(Box::new(tir::Param::ExpectFees)),
+            references: vec![],
+            inputs: vec![],
+            outputs: vec![],
+            validity: None,
+            mints: vec![],
+            burns: vec![],
+            adhoc: vec![],
+            collateral: vec![],
+            signers: None,
+            metadata: vec![],
+        });
+
+        let store = mock::seed_random_memory_store(
+            |_: &mock::FuzzTxoRef, x: &mock::KnownAddress, _: u64| {
+                mock::utxo_with_random_amount(x, 1..2)
+            },
+            1..2,
+        );
+
+        let mut compiler = RestlessCompiler::default();
+        let result = resolve_tx(tx, &ArgMap::new(), &mut compiler, &store, 3).await;
+
+        assert!(
+            matches!(&result, Err(Error::CompileError(CompileError::ConsistencyError(x))) if x == "judged"),
+            "expected the compiler's verdict, got {result:?}"
+        );
+    }
 }

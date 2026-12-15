@@ -114,12 +114,22 @@ fn fill_inputs(tx: tir::Tx, utxos: UtxoSet) -> tir::Tx {
 }
 
 fn compile_tx_round(
-    mut tx: tir::Tx,
+    tx: tir::Tx,
     args: &BTreeMap<String, ArgValue>,
     fees: u64,
     compiler: &mut Compiler,
     utxos: UtxoSet,
 ) -> CompiledTx {
+    try_compile_tx_round(tx, args, fees, compiler, utxos).unwrap()
+}
+
+fn try_compile_tx_round(
+    mut tx: tir::Tx,
+    args: &BTreeMap<String, ArgValue>,
+    fees: u64,
+    compiler: &mut Compiler,
+    utxos: UtxoSet,
+) -> Result<CompiledTx, tx3_tir::compile::Error> {
     tx = reduce::apply_args(tx, args).unwrap();
     tx = reduce::apply_fees(tx, fees).unwrap();
     tx = reduce::reduce(tx).unwrap();
@@ -129,7 +139,7 @@ fn compile_tx_round(
 
     assert!(tx.is_constant());
 
-    compiler.compile(&AnyTir::V1Beta0(tx)).unwrap()
+    compiler.compile(&AnyTir::V1Beta0(tx))
 }
 
 fn test_compile(
@@ -545,4 +555,81 @@ async fn min_utxo_compiler_op_test() {
     if let Ok(tir::Expression::Assets(assets)) = result {
         assert!(!assets.is_empty());
     }
+}
+
+/// Compile a transfer of `quantity` twice with the same fee, so the second
+/// round is the settled one the minimum applies to.
+fn settle_transfer(quantity: i128) -> Result<CompiledTx, tx3_tir::compile::Error> {
+    let mut compiler = test_compiler(None);
+    let protocol = load_protocol("transfer");
+    let tx = protocol.tir("transfer").unwrap().clone();
+
+    let address = "addr1qx0rs5qrvx9qkndwu0w88t0xghgy3f53ha76kpx8uf496m9rn2ursdm3r0fgf5pmm4lpufshl8lquk5yykg4pd00hp6quf2hh2";
+    let args = BTreeMap::from([
+        arg_value!("sender", "address", address),
+        arg_value!("receiver", "address", address),
+        arg_value!("quantity", "int", quantity),
+    ]);
+
+    let mut round = || {
+        let utxos = wildcard_utxos(None);
+        try_compile_tx_round(tx.clone(), &args, 200_000, &mut compiler, utxos)
+    };
+
+    round().expect("a provisional round should not be judged");
+    round()
+}
+
+#[test]
+fn output_below_min_utxo_is_an_error() {
+    // At 1 lovelace per byte the receiver's output needs a bit over 200.
+    let err = settle_transfer(100).unwrap_err().to_string();
+
+    assert!(err.contains("output #0"), "{err}");
+    assert!(err.contains("holds 100 lovelace"), "{err}");
+}
+
+#[test]
+fn output_at_or_above_min_utxo_compiles() {
+    assert!(settle_transfer(1_000).is_ok());
+}
+
+#[test]
+fn short_change_output_is_an_error() {
+    // The source UTxO holds 500 ADA and the fee is 0.2 ADA, so 10 lovelace are
+    // left for the change.
+    let err = settle_transfer(499_799_990).unwrap_err().to_string();
+
+    assert!(err.contains("output #1"), "{err}");
+    assert!(err.contains("holds 10 lovelace"), "{err}");
+}
+
+#[test]
+fn check_min_utxo_boundary_and_sign() {
+    use pallas::ledger::primitives::conway;
+
+    let output = |coin: u64| {
+        conway::TransactionOutput::PostAlonzo(
+            conway::PostAlonzoTransactionOutput {
+                address: vec![0; 57].into(),
+                value: conway::Value::Coin(coin),
+                datum_option: None,
+                script_ref: None,
+            }
+            .into(),
+        )
+    };
+
+    // 160 bytes of overhead plus 67 serialized ones, the CIP-55 example output,
+    // at mainnet's 4310 lovelace per byte.
+    let min = 978_370;
+
+    assert!(crate::ops::check_min_utxo(&[output(min)], 4310).is_ok());
+    assert!(crate::ops::check_min_utxo(&[output(min - 1)], 4310).is_err());
+
+    let err = crate::ops::check_min_utxo(&[output(min), output(-5i64 as u64)], 4310)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("output #1"), "{err}");
+    assert!(err.contains("holds -5 lovelace"), "{err}");
 }

@@ -120,6 +120,10 @@ output target {
 }
 ```
 
+An output whose final amount is below the chain-required minimum MUST be
+reported as an error when the transaction is resolved. The resolver MUST
+NOT raise the amount on the author's behalf.
+
 ## 7.6 `reference` blocks
 
 A `reference_block` declares a read-only UTxO referenced (but not
@@ -239,6 +243,10 @@ script-bearing transactions on chains that require it.
 
 A `collateral_block` has no name. Multiple blocks MAY appear in one
 `tx_def`; each declares one independent collateral input.
+
+On chains that size collateral as a percentage of the fee, the resolver
+MUST select collateral that covers that requirement, even when
+`min_amount` asks for less. A larger `min_amount` is honoured.
 
 The use of collateral is chain-dependent. On chains that do not require
 collateral, conforming compilers SHOULD warn when a `collateral_block`
