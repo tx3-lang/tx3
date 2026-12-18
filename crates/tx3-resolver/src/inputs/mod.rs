@@ -6,6 +6,7 @@
 //! 3. **Assign**: allocate UTxOs across all queries simultaneously
 
 use tx3_tir::encoding::AnyTir;
+use tx3_tir::model::assets::CanonicalAssets;
 
 use crate::job::ResolveJob;
 use crate::{Error, UtxoStore};
@@ -38,17 +39,20 @@ impl ResolveJob {
     ) -> Result<AnyTir, Error> {
         let mut queries: Vec<(String, CanonicalQuery)> = Vec::new();
 
-        // What the ledger will demand of the collateral inputs for the fee this
-        // pass is resolving against. The TIR only carries what the `.tx3`
-        // source declared — typically `min_amount: fees`, which is a full
-        // `collateralPercentage - 100` short of what the ledger accepts.
-        let min_collateral = required_collateral(self.fees, self.collateral_percentage);
+        // Minimum native-asset collateral required for the fee this pass is
+        // resolving against. The TIR only carries what the `.tx3` source
+        // declared — typically `min_amount: fees`, which can fall short of
+        // the configured collateral percentage.
+        let collateral_floor = CanonicalAssets::from_naked_amount(required_collateral(
+            self.fees,
+            self.collateral_percentage,
+        ));
 
         for (name, query) in tx3_tir::reduce::find_queries(&tx) {
             let mut query = CanonicalQuery::try_from(query)?;
 
             if query.collateral {
-                query.raise_lovelace_floor(min_collateral);
+                query.raise_min_amount(&collateral_floor);
             }
 
             queries.push((name, query));

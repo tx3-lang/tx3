@@ -531,8 +531,8 @@ async fn test_collateral_sized_from_percentage_of_fee() {
     let fees = 2_000_000;
 
     for address in mock::KnownAddress::everyone() {
-        // The TIR only asks for `fees`, so a 2.5 ADA UTxO would satisfy it —
-        // and the ledger would then reject the tx for insufficient collateral.
+        // The TIR only asks for `fees`, so a 2.5M UTxO would satisfy it —
+        // even though 150% of the 2M fee requires 3M.
         let utxos = resolve_collateral(&store, &address, fees, 150)
             .await
             .expect("collateral should resolve");
@@ -545,8 +545,8 @@ async fn test_collateral_sized_from_percentage_of_fee() {
     }
 }
 
-/// Every UTxO holds 2.5 ADA: enough for a 2 ADA fee at 100%, short of it at
-/// 150%.
+/// Every UTxO holds 2.5M naked units: enough for a 2M fee at 100%, short of it
+/// at 150%.
 fn store_with_tight_utxos_only() -> mock::MockStore {
     mock::seed_random_memory_store(
         |_: &mock::FuzzTxoRef, x: &mock::KnownAddress, _: u64| {
@@ -576,7 +576,7 @@ async fn test_collateral_percentage_is_configurable() {
 #[pollster::test]
 async fn test_collateral_short_of_percentage_does_not_resolve() {
     // Every candidate covers the fee but none covers 150% of it: resolution
-    // must fail loudly rather than emit a tx the ledger will reject.
+    // must fail loudly rather than emit an under-collateralized tx.
     let store = store_with_tight_utxos_only();
 
     for address in mock::KnownAddress::everyone() {
@@ -604,8 +604,8 @@ async fn test_collateral_untouched_on_the_zero_fee_pass() {
     }
 }
 
-/// Charges a flat 2 ADA and returns the lovelace of the tx's collateral as the
-/// payload.
+/// Charges a flat 2M fee and returns the naked amount of the tx's collateral as
+/// the payload.
 #[derive(Serialize, Deserialize)]
 struct FlatFeeCompiler;
 
@@ -620,10 +620,10 @@ impl Compiler for FlatFeeCompiler {
             panic!("collateral should be resolved, got {:?}", tx.collateral);
         };
 
-        let lovelace = utxos.total_assets().naked_amount().unwrap();
+        let naked = utxos.total_assets().naked_amount().unwrap();
 
         Ok(CompiledTx {
-            payload: lovelace.to_be_bytes().to_vec(),
+            payload: naked.to_be_bytes().to_vec(),
             hash: vec![],
             fee: 2_000_000,
             ex_units: 0,
@@ -641,7 +641,7 @@ fn unresolved_collateral_tir(address: &mock::KnownAddress) -> AnyTir {
     collateral_only_tir(address, fees)
 }
 
-fn collateral_lovelace(tx: CompiledTx) -> i128 {
+fn collateral_naked_amount(tx: CompiledTx) -> i128 {
     i128::from_be_bytes(tx.payload.try_into().unwrap())
 }
 
@@ -656,13 +656,13 @@ async fn test_resolve_tx_sizes_collateral_from_the_compiled_fee() {
 
         let resolved = resolve_tx(tx.clone(), &args, &mut FlatFeeCompiler, &mixed, 3)
             .await
-            .expect("the 4 ADA UTxO covers 150% of the fee");
-        assert_eq!(collateral_lovelace(resolved), 4_000_000);
+            .expect("the 4M UTxO covers 150% of the fee");
+        assert_eq!(collateral_naked_amount(resolved), 4_000_000);
 
         let refused = resolve_tx(tx, &args, &mut FlatFeeCompiler, &tight, 3).await;
         assert!(
             matches!(refused, Err(Error::InputNotResolved(..))),
-            "2.5 ADA is short of 150% of the fee, got {refused:?}"
+            "2.5M is short of 150% of the fee, got {refused:?}"
         );
     }
 }
@@ -689,15 +689,15 @@ async fn test_resolve_tx_with_options_honours_the_collateral_percentage() {
             &options(100),
         )
         .await
-        .expect("2.5 ADA covers 100% of the fee");
-        assert_eq!(collateral_lovelace(resolved), 2_500_000);
+        .expect("2.5M covers 100% of the fee");
+        assert_eq!(collateral_naked_amount(resolved), 2_500_000);
 
-        // 250% of the fee is 5 ADA. The default accepts the 4 ADA UTxO.
+        // 250% of the fee is 5M. The default accepts the 4M UTxO.
         let refused =
             resolve_tx_with_options(tx, &args, &mut FlatFeeCompiler, &mixed, &options(250)).await;
         assert!(
             matches!(refused, Err(Error::InputNotResolved(..))),
-            "4 ADA is short of 250% of the fee, got {refused:?}"
+            "4M is short of 250% of the fee, got {refused:?}"
         );
     }
 }

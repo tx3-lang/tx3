@@ -101,25 +101,31 @@ impl TryFrom<tir::InputQuery> for CanonicalQuery {
 }
 
 impl CanonicalQuery {
-    /// Raise the query's lovelace floor to `min_lovelace`, leaving every other
-    /// asset requirement untouched. A floor at or below what the query already
-    /// asks for is a no-op — this only ever widens the requirement.
-    pub fn raise_lovelace_floor(&mut self, min_lovelace: i128) {
-        if min_lovelace <= 0 {
-            return;
+    /// Raise `min_amount` so every positive asset entry in `floor` is met,
+    /// leaving higher and unrelated asset requirements untouched.
+    pub fn raise_min_amount(&mut self, floor: &CanonicalAssets) {
+        let mut delta = CanonicalAssets::empty();
+
+        for (class, &min) in floor.iter() {
+            if min <= 0 {
+                continue;
+            }
+
+            let current = self
+                .min_amount
+                .as_ref()
+                .and_then(|x| x.asset_amount(class))
+                .unwrap_or(0);
+
+            if current < min {
+                delta =
+                    delta + CanonicalAssets::from_class_and_amount(class.clone(), min - current);
+            }
         }
 
-        let current = self
-            .min_amount
-            .as_ref()
-            .and_then(|x| x.naked_amount())
-            .unwrap_or(0);
-
-        if current >= min_lovelace {
+        if delta.is_empty() {
             return;
         }
-
-        let delta = CanonicalAssets::from_naked_amount(min_lovelace - current);
 
         self.min_amount = Some(match self.min_amount.take() {
             Some(existing) => existing + delta,
@@ -128,10 +134,9 @@ impl CanonicalQuery {
     }
 }
 
-/// Lovelace that the collateral inputs of a tx paying `fees` must hold, given
-/// the ledger's collateral percentage protocol parameter: `ceil(fees * pct /
-/// 100)`. The ceiling matters — the ledger rejects a collateral balance that is
-/// short by even one lovelace.
+/// Minimum native-asset amount that the collateral inputs of a tx paying `fees`
+/// must hold for the given `percentage`: `ceil(fees * pct / 100)`. Rounds up so
+/// a fractional unit never falls short.
 pub fn required_collateral(fees: u64, percentage: u64) -> i128 {
     let required = (fees as u128 * percentage as u128).div_ceil(100);
     required as i128
@@ -164,52 +169,78 @@ mod tests {
 
     #[test]
     fn required_collateral_rounds_up() {
-        // 3 * 150 / 100 = 4.5 — the ledger rejects a short collateral balance,
-        // so the fractional lovelace has to round up.
+        // 3 * 150 / 100 = 4.5 — a short collateral balance is rejected,
+        // so the fractional unit has to round up.
         assert_eq!(required_collateral(3, 150), 5);
         assert_eq!(required_collateral(1, 150), 2);
     }
 
     #[test]
-    fn raise_lovelace_floor_widens_a_short_requirement() {
+    fn raise_min_amount_widens_a_short_requirement() {
         let mut query = collateral_query(Some(naked(200_000)));
-        query.raise_lovelace_floor(300_000);
+        query.raise_min_amount(&naked(300_000));
 
         assert_eq!(query.min_amount.unwrap().naked_amount(), Some(300_000));
     }
 
     #[test]
-    fn raise_lovelace_floor_never_narrows() {
+    fn raise_min_amount_never_narrows() {
         let mut query = collateral_query(Some(naked(5_000_000)));
-        query.raise_lovelace_floor(300_000);
+        query.raise_min_amount(&naked(300_000));
 
         assert_eq!(query.min_amount.unwrap().naked_amount(), Some(5_000_000));
     }
 
     #[test]
-    fn raise_lovelace_floor_sets_an_absent_requirement() {
+    fn raise_min_amount_sets_an_absent_requirement() {
         let mut query = collateral_query(None);
-        query.raise_lovelace_floor(300_000);
+        query.raise_min_amount(&naked(300_000));
 
         assert_eq!(query.min_amount.unwrap().naked_amount(), Some(300_000));
     }
 
     #[test]
-    fn raise_lovelace_floor_is_a_noop_for_a_zero_fee() {
+    fn raise_min_amount_is_a_noop_for_non_positive_or_empty_floor() {
         let mut query = collateral_query(None);
-        query.raise_lovelace_floor(0);
+        query.raise_min_amount(&CanonicalAssets::empty());
+        assert!(query.min_amount.is_none());
 
+        query.raise_min_amount(&naked(0));
+        assert!(query.min_amount.is_none());
+
+        query.raise_min_amount(&naked(-5));
         assert!(query.min_amount.is_none());
     }
 
     #[test]
-    fn raise_lovelace_floor_leaves_other_assets_alone() {
+    fn raise_min_amount_leaves_other_assets_alone() {
         let hosky = CanonicalAssets::from_defined_asset(b"policy", b"hosky", 42);
         let mut query = collateral_query(Some(naked(200_000) + hosky.clone()));
-        query.raise_lovelace_floor(300_000);
+        query.raise_min_amount(&naked(300_000));
 
         let out = query.min_amount.unwrap();
         assert_eq!(out.naked_amount(), Some(300_000));
         assert_eq!(out.asset_amount2(b"policy", b"hosky"), Some(42));
+    }
+
+    #[test]
+    fn raise_min_amount_handles_multiple_asset_classes() {
+        let token_a = CanonicalAssets::from_defined_asset(b"policy", b"token_a", 50);
+        let token_b = CanonicalAssets::from_defined_asset(b"policy", b"token_b", 100);
+        let unrelated = CanonicalAssets::from_defined_asset(b"policy", b"other", 7);
+        let mut query = collateral_query(Some(
+            naked(500_000)
+                + CanonicalAssets::from_defined_asset(b"policy", b"token_a", 10)
+                + unrelated,
+        ));
+
+        let floor = naked(300_000) + token_a + token_b;
+        query.raise_min_amount(&floor);
+
+        let out = query.min_amount.unwrap();
+        assert_eq!(out.naked_amount(), Some(500_000));
+        assert_eq!(out.asset_amount2(b"policy", b"token_a"), Some(50));
+        assert_eq!(out.asset_amount2(b"policy", b"token_b"), Some(100));
+        assert_eq!(out.asset_amount2(b"policy", b"other"), Some(7));
     }
 }

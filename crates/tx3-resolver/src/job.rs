@@ -13,9 +13,9 @@ use tx3_tir::Node as _;
 use crate::inputs::CanonicalQuery;
 use crate::{Error, InputNotResolvedError, UtxoStore};
 
-/// The Cardano ledger's `collateralPercentage` protocol parameter, unchanged on
-/// every network since Alonzo. Callers that read live protocol parameters
-/// should override it through [`ResolveOptions`].
+/// Default percentage of the transaction fee that collateral inputs must cover.
+/// Callers that read live protocol parameters should override it through
+/// [`ResolveOptions`].
 pub const DEFAULT_COLLATERAL_PERCENTAGE: u64 = 150;
 
 /// Knobs for a resolution run.
@@ -86,7 +86,7 @@ pub struct ResolveJob {
     #[serde(default)]
     pub fees: u64,
 
-    /// `collateralPercentage`, as supplied by the caller's protocol params.
+    /// Percentage of the fee that collateral inputs must cover.
     #[serde(default = "default_collateral_percentage")]
     pub collateral_percentage: u64,
 
