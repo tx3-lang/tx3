@@ -13,6 +13,44 @@ use tx3_tir::Node as _;
 use crate::inputs::CanonicalQuery;
 use crate::{Error, InputNotResolvedError, UtxoStore};
 
+/// Default percentage of the transaction fee that collateral inputs must cover.
+/// Callers that read live protocol parameters should override it through
+/// [`ResolveOptions`].
+pub const DEFAULT_COLLATERAL_PERCENTAGE: u64 = 150;
+
+/// Knobs for a resolution run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResolveOptions {
+    /// How many extra passes the fee/input fixpoint loop may take before
+    /// giving up on convergence. Floored at 3.
+    pub max_optimize_rounds: usize,
+
+    /// Percentage of the fee that the collateral inputs must cover.
+    pub collateral_percentage: u64,
+}
+
+impl Default for ResolveOptions {
+    fn default() -> Self {
+        Self {
+            max_optimize_rounds: 3,
+            collateral_percentage: DEFAULT_COLLATERAL_PERCENTAGE,
+        }
+    }
+}
+
+impl ResolveOptions {
+    pub fn with_max_optimize_rounds(max_optimize_rounds: usize) -> Self {
+        Self {
+            max_optimize_rounds,
+            ..Default::default()
+        }
+    }
+}
+
+fn default_collateral_percentage() -> u64 {
+    DEFAULT_COLLATERAL_PERCENTAGE
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolveLog {
     ArgsApplied(AnyTir),
@@ -42,6 +80,15 @@ pub struct ResolveJob {
     pub round: usize,
     pub last_eval: Option<CompiledTx>,
     pub converged: bool,
+
+    /// Fee the current pass is resolving against — 0 on the first pass, the
+    /// previous pass's fee afterwards. Collateral sizing reads it.
+    #[serde(default)]
+    pub fees: u64,
+
+    /// Percentage of the fee that collateral inputs must cover.
+    #[serde(default = "default_collateral_percentage")]
+    pub collateral_percentage: u64,
 
     // Timeline of state changes across all rounds
     pub log: Vec<ResolveLogEntry>,
@@ -86,6 +133,8 @@ impl ResolveJob {
             round: 0,
             last_eval: None,
             converged: false,
+            fees: 0,
+            collateral_percentage: DEFAULT_COLLATERAL_PERCENTAGE,
             log: Vec::new(),
             input_queries: Vec::new(),
             input_pool: None,
@@ -108,6 +157,14 @@ impl ResolveJob {
                 _ => None,
             })
             .expect("apply_args must be called before eval_pass")
+    }
+
+    /// The TIR handed to the compiler on the latest pass.
+    fn latest_compiled_tir(&self) -> Option<&AnyTir> {
+        self.log.iter().rev().find_map(|entry| match &entry.event {
+            ResolveLog::FinalReduced(tir) => Some(tir),
+            _ => None,
+        })
     }
 
     pub fn set_input_queries(&mut self, queries: Vec<(String, CanonicalQuery)>) {
@@ -165,6 +222,7 @@ impl ResolveJob {
     {
         let base_tir = self.resolved_tir().clone();
         let fees = self.last_eval.as_ref().map(|e| e.fee).unwrap_or(0);
+        self.fees = fees;
 
         let attempt = tx3_tir::reduce::apply_fees(base_tir, fees)?;
         self.record(ResolveLog::FeesApplied(attempt.clone()));
@@ -206,13 +264,14 @@ impl ResolveJob {
         &mut self,
         compiler: &mut C,
         utxos: &S,
-        max_optimize_rounds: usize,
+        options: &ResolveOptions,
     ) -> Result<CompiledTx, Error>
     where
         C: Compiler<Expression = tir::Expression, CompilerOp = tir::CompilerOp>,
         S: UtxoStore,
     {
-        let max_optimize_rounds = max_optimize_rounds.max(3);
+        let max_optimize_rounds = options.max_optimize_rounds.max(3);
+        self.collateral_percentage = options.collateral_percentage;
 
         self.compiler = match serde_json::to_value(&*compiler) {
             Ok(value) => value,
@@ -232,6 +291,14 @@ impl ResolveJob {
             }
         }
 
+        if !self.converged {
+            // Compilers validate a tx once they see it twice in a row, which is
+            // what convergence does. Out of rounds, repeat the last pass.
+            if let Some(tir) = self.latest_compiled_tir() {
+                compiler.compile(tir)?;
+            }
+        }
+
         Ok(self.last_eval.clone().unwrap())
     }
 }
@@ -247,13 +314,107 @@ where
     C: Compiler<Expression = tir::Expression, CompilerOp = tir::CompilerOp>,
     S: UtxoStore,
 {
+    let options = ResolveOptions::with_max_optimize_rounds(max_optimize_rounds);
+    resolve_tx_with_options(tx, args, compiler, utxos, &options).await
+}
+
+pub async fn resolve_tx_with_options<C, S>(
+    tx: AnyTir,
+    args: &ArgMap,
+    compiler: &mut C,
+    utxos: &S,
+    options: &ResolveOptions,
+) -> Result<CompiledTx, Error>
+where
+    C: Compiler<Expression = tir::Expression, CompilerOp = tir::CompilerOp>,
+    S: UtxoStore,
+{
     let mut job = ResolveJob::new(tx, args.clone());
 
-    let result = job.execute(compiler, utxos, max_optimize_rounds).await;
+    let result = job.execute(compiler, utxos, options).await;
 
     if let Ok(dir) = std::env::var("TX3_DIAGNOSTIC_DUMP") {
         let _ = crate::dump::dump_to_dir(&job, Path::new(&dir));
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use tx3_tir::compile::Error as CompileError;
+
+    use super::*;
+    use crate::test_utils as mock;
+
+    /// Never converges, since each pass costs one more than the last, and
+    /// rejects a tx it is handed twice in a row.
+    #[derive(Default, Serialize, Deserialize)]
+    struct RestlessCompiler {
+        fee: u64,
+        previous: Option<Vec<u8>>,
+    }
+
+    impl Compiler for RestlessCompiler {
+        type Expression = tir::Expression;
+        type CompilerOp = tir::CompilerOp;
+
+        fn compile(&mut self, tir: &AnyTir) -> Result<CompiledTx, CompileError> {
+            let AnyTir::V1Beta0(tx) = tir;
+            let payload = format!("{:?}", tx.fees).into_bytes();
+
+            if self.previous.as_ref() == Some(&payload) {
+                return Err(CompileError::ConsistencyError("judged".to_string()));
+            }
+
+            self.fee += 1;
+            self.previous = Some(payload.clone());
+
+            Ok(CompiledTx {
+                payload,
+                hash: vec![],
+                fee: self.fee,
+                ex_units: 0,
+            })
+        }
+
+        fn reduce_op(
+            &self,
+            _: Self::CompilerOp,
+        ) -> Result<Self::Expression, tx3_tir::reduce::Error> {
+            unreachable!("the tx has no compiler ops")
+        }
+    }
+
+    #[pollster::test]
+    async fn test_unconverged_tx_is_still_validated() {
+        let tx = AnyTir::V1Beta0(tir::Tx {
+            fees: tir::Expression::EvalParam(Box::new(tir::Param::ExpectFees)),
+            references: vec![],
+            inputs: vec![],
+            outputs: vec![],
+            validity: None,
+            mints: vec![],
+            burns: vec![],
+            adhoc: vec![],
+            collateral: vec![],
+            signers: None,
+            metadata: vec![],
+        });
+
+        let store = mock::seed_random_memory_store(
+            |_: &mock::FuzzTxoRef, x: &mock::KnownAddress, _: u64| {
+                mock::utxo_with_random_amount(x, 1..2)
+            },
+            1..2,
+        );
+
+        let mut compiler = RestlessCompiler::default();
+        let result = resolve_tx(tx, &ArgMap::new(), &mut compiler, &store, 3).await;
+
+        assert!(
+            matches!(&result, Err(Error::CompileError(CompileError::ConsistencyError(x))) if x == "judged"),
+            "expected the compiler's verdict, got {result:?}"
+        );
+    }
 }

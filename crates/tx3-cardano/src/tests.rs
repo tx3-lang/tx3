@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use pallas::ledger::primitives::conway;
 use tx3_lang::Workspace;
 use tx3_tir::compile::{CompiledTx, Compiler as _};
 use tx3_tir::model::assets::CanonicalAssets;
@@ -114,12 +115,22 @@ fn fill_inputs(tx: tir::Tx, utxos: UtxoSet) -> tir::Tx {
 }
 
 fn compile_tx_round(
-    mut tx: tir::Tx,
+    tx: tir::Tx,
     args: &BTreeMap<String, ArgValue>,
     fees: u64,
     compiler: &mut Compiler,
     utxos: UtxoSet,
 ) -> CompiledTx {
+    try_compile_tx_round(tx, args, fees, compiler, utxos).unwrap()
+}
+
+fn try_compile_tx_round(
+    mut tx: tir::Tx,
+    args: &BTreeMap<String, ArgValue>,
+    fees: u64,
+    compiler: &mut Compiler,
+    utxos: UtxoSet,
+) -> Result<CompiledTx, tx3_tir::compile::Error> {
     tx = reduce::apply_args(tx, args).unwrap();
     tx = reduce::apply_fees(tx, fees).unwrap();
     tx = reduce::reduce(tx).unwrap();
@@ -129,7 +140,7 @@ fn compile_tx_round(
 
     assert!(tx.is_constant());
 
-    compiler.compile(&AnyTir::V1Beta0(tx)).unwrap()
+    compiler.compile(&AnyTir::V1Beta0(tx))
 }
 
 fn test_compile(
@@ -545,4 +556,147 @@ async fn min_utxo_compiler_op_test() {
     if let Ok(tir::Expression::Assets(assets)) = result {
         assert!(!assets.is_empty());
     }
+}
+
+const TEST_ADDRESS: &str = "addr1qx0rs5qrvx9qkndwu0w88t0xghgy3f53ha76kpx8uf496m9rn2ursdm3r0fgf5pmm4lpufshl8lquk5yykg4pd00hp6quf2hh2";
+
+/// Compile `tx` twice with the same fee, so the second round is the settled one
+/// the minimum applies to.
+fn settle(
+    tx: &tir::Tx,
+    args: &BTreeMap<String, ArgValue>,
+    utxos: UtxoSet,
+) -> Result<CompiledTx, tx3_tir::compile::Error> {
+    let mut compiler = test_compiler(None);
+    let mut round =
+        || try_compile_tx_round(tx.clone(), args, 200_000, &mut compiler, utxos.clone());
+
+    round().expect("a provisional round should not be judged");
+    round()
+}
+
+fn settle_transfer(quantity: i128) -> Result<CompiledTx, tx3_tir::compile::Error> {
+    let protocol = load_protocol("transfer");
+    let args = BTreeMap::from([
+        arg_value!("sender", "address", TEST_ADDRESS),
+        arg_value!("receiver", "address", TEST_ADDRESS),
+        arg_value!("quantity", "int", quantity),
+    ]);
+
+    settle(
+        protocol.tir("transfer").unwrap(),
+        &args,
+        wildcard_utxos(None),
+    )
+}
+
+#[test]
+fn output_below_min_utxo_is_an_error() {
+    // At 1 lovelace per byte the receiver's output needs a bit over 200.
+    let err = settle_transfer(100).unwrap_err().to_string();
+
+    assert!(err.contains("output #0"), "{err}");
+    assert!(err.contains("holds 100 lovelace"), "{err}");
+}
+
+#[test]
+fn output_at_or_above_min_utxo_compiles() {
+    assert!(settle_transfer(1_000).is_ok());
+}
+
+#[test]
+fn short_change_output_is_an_error() {
+    // The source UTxO holds 500 ADA and the fee is 0.2 ADA, so 10 lovelace are
+    // left for the change.
+    let err = settle_transfer(499_799_990).unwrap_err().to_string();
+
+    assert!(err.contains("output #1"), "{err}");
+    assert!(err.contains("holds 10 lovelace"), "{err}");
+}
+
+#[test]
+fn short_token_output_is_an_error() {
+    let policy = [7u8; 28];
+
+    let protocol = load_protocol("alias_type");
+    let args = BTreeMap::from([
+        arg_value!("sender", "address", TEST_ADDRESS),
+        arg_value!("receiver", "address", TEST_ADDRESS),
+        ("policy".to_string(), ArgValue::Bytes(policy.to_vec())),
+        ("asset_name".to_string(), ArgValue::Bytes(b"abc".to_vec())),
+        arg_value!("quantity", "int", 5),
+    ]);
+
+    let utxos = wildcard_utxos(None)
+        .into_iter()
+        .map(|mut utxo| {
+            let token = CanonicalAssets::from_defined_asset(&policy, b"abc", 20);
+            utxo.assets = utxo.assets + token;
+            utxo
+        })
+        .collect();
+
+    // The receiver's output declares the token and no lovelace.
+    let err = settle(protocol.tir("send_token").unwrap(), &args, utxos)
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("output #0"), "{err}");
+    assert!(err.contains("holds 0 lovelace"), "{err}");
+}
+
+fn output_holding(value: conway::Value) -> conway::TransactionOutput<'static> {
+    conway::TransactionOutput::PostAlonzo(
+        conway::PostAlonzoTransactionOutput {
+            address: vec![0; 57].into(),
+            value,
+            datum_option: None,
+            script_ref: None,
+        }
+        .into(),
+    )
+}
+
+#[test]
+fn check_min_utxo_boundary_and_sign() {
+    let output = |coin: u64| output_holding(conway::Value::Coin(coin));
+
+    // 160 bytes of overhead plus 67 serialized ones, the CIP-55 example output,
+    // at mainnet's 4310 lovelace per byte.
+    let min = 978_370;
+
+    assert!(crate::ops::check_min_utxo(&[output(min)], 4310).is_ok());
+    assert!(crate::ops::check_min_utxo(&[output(min - 1)], 4310).is_err());
+
+    let err = crate::ops::check_min_utxo(&[output(min), output(-5i64 as u64)], 4310)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("output #1"), "{err}");
+    assert!(err.contains("holds -5 lovelace"), "{err}");
+}
+
+#[test]
+fn check_min_utxo_quotes_an_amount_that_passes() {
+    // 100 lovelace take 2 bytes and the minimum itself takes 5, so the minimum
+    // of the output as it stands (965,440) would be refused again.
+    let coin = |x: u64| output_holding(conway::Value::Coin(x));
+    let err = crate::ops::check_min_utxo(&[coin(100)], 4310)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("minimum of 978370 "), "{err}");
+    assert!(crate::ops::check_min_utxo(&[coin(978_370)], 4310).is_ok());
+
+    // A token named "abc" adds 38 bytes.
+    let token = |x: u64| {
+        let quantity = 5u64.try_into().unwrap();
+        let names = BTreeMap::from([(b"abc".to_vec().into(), quantity)]);
+        let assets = BTreeMap::from([([7u8; 28].into(), names)]);
+        output_holding(conway::Value::Multiasset(x, assets))
+    };
+    let err = crate::ops::check_min_utxo(&[token(0)], 4310)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("minimum of 1142150 "), "{err}");
+    assert!(crate::ops::check_min_utxo(&[token(1_142_150)], 4310).is_ok());
+    assert!(crate::ops::check_min_utxo(&[token(1_142_149)], 4310).is_err());
 }

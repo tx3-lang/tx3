@@ -86,6 +86,20 @@ impl tx3_tir::compile::Compiler for Compiler {
         let hash = compiled_tx.transaction_body.compute_hash();
         let payload = pallas::codec::minicbor::to_vec(&compiled_tx).unwrap();
 
+        // Early passes carry provisional fees and `min_utxo` values, so outputs
+        // are only judged once a pass reproduces the previous body.
+        let is_settled = self
+            .latest_tx_body
+            .as_ref()
+            .is_some_and(|previous| previous.compute_hash() == hash);
+
+        if is_settled {
+            ops::check_min_utxo(
+                &compiled_tx.transaction_body.outputs,
+                self.pparams.coins_per_utxo_byte as i128,
+            )?;
+        }
+
         self.latest_tx_body = Some(compiled_tx.transaction_body);
 
         let size_fees = ops::eval_size_fees(&payload, &self.pparams, self.config.extra_fees);
