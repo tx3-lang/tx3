@@ -50,6 +50,22 @@ pub struct Args {
     /// Output directory for rendered templates
     #[arg(short, long)]
     pub output: PathBuf,
+
+    /// Template options as a JSON object, exposed to templates as `options.*`
+    #[arg(long)]
+    pub options: Option<String>,
+}
+
+/// Parses `--options` as a JSON object, defaulting to `{}` when omitted.
+fn parse_options(raw: Option<&str>) -> Result<Value> {
+    let Some(raw) = raw else {
+        return Ok(Value::Object(serde_json::Map::new()));
+    };
+    let value: Value = serde_json::from_str(raw).context("parsing --options as JSON")?;
+    if !value.is_object() {
+        bail!("--options must be a JSON object");
+    }
+    Ok(value)
 }
 
 /// Where a `--template` value points.
@@ -308,6 +324,7 @@ fn create_parent(path: &Path) -> Result<()> {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    let options = parse_options(args.options.as_deref())?;
     let tii_contents = std::fs::read_to_string(&args.tii)
         .with_context(|| format!("reading TII file {}", args.tii.display()))?;
     let tii: Value = serde_json::from_str(&tii_contents)
@@ -318,6 +335,7 @@ pub fn run(args: Args) -> Result<()> {
 
     let data = serde_json::json!({
         "tii": tii,
+        "options": options,
     });
 
     let files = match resolve_template(&args.template)? {
@@ -524,5 +542,54 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("pascalCase: missing argument 0"), "{error}");
+    }
+
+    #[test]
+    fn parse_options_defaults_to_empty_object_and_accepts_objects() {
+        assert_eq!(parse_options(None).unwrap(), serde_json::json!({}));
+        assert_eq!(parse_options(Some("{}")).unwrap(), serde_json::json!({}));
+        let nested = r#"{"standalone":true,"label":"esm","count":3,"nested":{"key":"val"}}"#;
+        assert_eq!(
+            parse_options(Some(nested)).unwrap(),
+            serde_json::json!({
+                "standalone": true,
+                "label": "esm",
+                "count": 3,
+                "nested": { "key": "val" }
+            })
+        );
+    }
+
+    #[test]
+    fn parse_options_rejects_malformed_or_non_object_json() {
+        let malformed = parse_options(Some("{invalid")).unwrap_err();
+        assert!(
+            format!("{malformed:#}").contains("parsing --options as JSON"),
+            "{malformed:#}"
+        );
+
+        for raw in ["true", "null", "[1, 2]", "42", "\"str\""] {
+            let error = parse_options(Some(raw)).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("--options must be a JSON object"),
+                "for {raw}: {error:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn output_paths_can_read_options() {
+        let mut handlebars = Handlebars::new();
+        helpers::register(&mut handlebars);
+        let data = serde_json::json!({
+            "tii": { "protocol": { "name": "x" } },
+            "options": { "subdir": "custom" },
+        });
+        let files = vec![file("{{options.subdir}}/file.ts.hbs")];
+        let outputs: Vec<String> = resolve_output_paths(&handlebars, &files, &data)
+            .unwrap()
+            .into_keys()
+            .collect();
+        assert_eq!(outputs, vec!["custom/file.ts".to_string()]);
     }
 }
